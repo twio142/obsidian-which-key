@@ -8,6 +8,8 @@ body {
   /* Columns are as wide as their longest entry, up to this. */
   --vwk-column-max-width: 24em;
   --vwk-column-gap: var(--size-4-8);
+  /* The corner layout is as wide as its longest entry, up to this. */
+  --vwk-corner-max-width: 28em;
   --vwk-background: var(--background-secondary);
   --vwk-border: color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
 }
@@ -21,7 +23,7 @@ body.is-translucent:not(.is-fullscreen) .vwk-popup {
 }
 
 .vwk-popup {
-  /* left, width, bottom and max-height are set by the plugin to match the editor. */
+  /* left or right, width, bottom and the max sizes are set by the plugin to match the editor. */
   position: fixed;
   box-sizing: border-box;
   z-index: var(--layer-popover);
@@ -61,6 +63,28 @@ body.is-translucent:not(.is-fullscreen) .vwk-popup {
   min-width: 0;
   max-width: var(--vwk-column-max-width);
   white-space: nowrap;
+}
+
+/* Corner layout: one column, keys, arrows and labels lined up, rows a little denser. */
+.vwk-layout-corner .vwk-body {
+  grid-auto-flow: row;
+  grid-template-rows: none;
+  grid-template-columns: max-content max-content minmax(0, max-content) minmax(0, max-content);
+  column-gap: var(--size-4-1);
+  row-gap: 0;
+  line-height: var(--line-height-tight);
+}
+
+.vwk-layout-corner .vwk-entry {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 0 var(--size-4-1);
+  max-width: none;
+}
+
+.vwk-layout-corner .vwk-detail {
+  padding-left: var(--size-4-2);
 }
 
 .vwk-key {

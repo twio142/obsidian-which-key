@@ -1,7 +1,11 @@
 import { PluginSettingTab, Setting, type App, type Plugin } from "obsidian";
 
+/** bottom: a panel across the bottom of the editor, in columns. corner: one column in the bottom right corner. */
+export type Layout = "bottom" | "corner";
+
 export interface Settings {
   delay: number;
+  layout: Layout;
   showVisual: boolean;
   showOperatorPending: boolean;
   showInsert: boolean;
@@ -15,6 +19,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   delay: 300,
+  layout: "bottom",
   showVisual: true,
   showOperatorPending: true,
   showInsert: true,
@@ -61,6 +66,20 @@ export class VimWhichKeySettingTab extends PluginSettingTab {
           await save();
         });
       });
+
+    new Setting(containerEl)
+      .setName("Layout")
+      .setDesc("A panel across the bottom of the editor with the keys in columns, or a single column in the bottom right corner.")
+      .addDropdown((d) =>
+        d
+          .addOption("bottom", "Bottom panel")
+          .addOption("corner", "Corner list")
+          .setValue(s.layout)
+          .onChange(async (v) => {
+            s.layout = v === "corner" ? "corner" : "bottom";
+            await save();
+          }),
+      );
 
     const toggle = (name: string, desc: string, key: "showVisual" | "showOperatorPending" | "showInsert" | "showMarks" | "showBuiltins" | "showDetail", rebuild = false) =>
       new Setting(containerEl)

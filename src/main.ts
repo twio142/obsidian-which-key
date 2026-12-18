@@ -325,7 +325,7 @@ class EditorController implements PluginValue {
   }
 
   private render({ p, entries }: { p: Pending; entries: Entry[] }): void {
-    this.popup.show(this.header(p), entries, this.plugin.settings.showDetail);
+    this.popup.show(this.header(p), entries, this.plugin.settings.showDetail, this.plugin.settings.layout);
   }
 
   /** The chord, preceded by the operator key in operator-pending mode (`inputState.operator` holds only its name). */
