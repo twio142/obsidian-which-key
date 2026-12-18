@@ -1,0 +1,9 @@
+{
+  "id": "vim-which-key",
+  "name": "Vim Which Key",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Shows the keys that can follow a pending vim chord, read from the vimrc that Vimrc Support loads.",
+  "author": "twio142",
+  "isDesktopOnly": true
+}
