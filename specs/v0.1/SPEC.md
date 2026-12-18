@@ -124,11 +124,13 @@ A key is a group if at least one mapping in the current mode extends the prefix 
 
 ## Popup
 
-- Anchored to the bottom of the active editor, full editor width, above the status bar.
+- Anchored to the bottom of the active editor, full editor width, drawn over the status bar. The status bar floats over the workspace (`position: fixed`), so the popup is a `position: fixed` child of the document body, placed over the editor's rectangle each time it draws.
 - Header: the pending chord in key notation, e.g. `<Space> f`. In operator-pending mode the operator is shown first for context, e.g. `d s`. `inputState.operator` holds the operator's name (`delete`), not its key, so the plugin keeps the keys received by `vim-keypress` since the last `vim-command-done` and takes the operator key from there.
 - Body: entries in columns, filled top to bottom. Each entry shows `key → label`. Groups are styled differently and listed first.
+- Each column is as wide as its longest entry, up to a max width (`--vwk-column-max-width`), with a fixed gap (`--vwk-column-gap`); longer text is cut with `…`. The popup uses the fewest rows whose columns fit the editor's width.
 - Sort: groups first, then lowercase letters, uppercase letters, digits, symbols, special keys.
 - Only Obsidian CSS variables are used, so themes apply. Each part has a class name (`.vwk-popup`, `.vwk-key`, `.vwk-label`, `.vwk-group`) for snippets.
+- Look: the sidebars' background (`--background-secondary`, or `--workspace-background-translucent` with a backdrop blur when the window is translucent), a faded border on the top and left only, the theme's menu radius on the top-left corner, no shadow, no line under the header. Keys and group names use `--text-accent`. `--vwk-background` and `--vwk-border` can be overridden in a snippet.
 - The element sits in the editor's own document, so it works in popout windows.
 - Never focusable; `pointer-events: none` by default.
 
