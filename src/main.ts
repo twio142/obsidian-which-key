@@ -1,0 +1,254 @@
+import { Notice, Plugin, debounce, normalizePath } from "obsidian";
+import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
+import { KeyTree, type Mode } from "./keytree";
+import { applyLabels } from "./labels";
+import { Popup } from "./popup";
+import { DEFAULT_SETTINGS, type Settings } from "./settings";
+import {
+  VIM_COMMAND_DONE,
+  VIM_KEYPRESS,
+  VIM_MODE_CHANGE,
+  checkVimApi,
+  checkVimState,
+  getCm,
+  getCommandName,
+  getVimrcPath,
+  onRawChange,
+  readPending,
+  type Pending,
+  type VimCm,
+} from "./vim-bridge";
+import { parseVimrc } from "./vimrc";
+
+/** Modes the popup shows in. */
+const ENABLED_MODES: ReadonlySet<Mode> = new Set<Mode>(["normal"]);
+
+export default class VimWhichKey extends Plugin {
+  override settings: Settings = { ...DEFAULT_SETTINGS };
+  tree: KeyTree | null = null;
+  /** False once an internal we rely on turned out missing; the popup then stays off. */
+  active = true;
+  readonly controllers = new Set<EditorController>();
+
+  private vimrcPath: string | null = null;
+  private sourcedPaths = new Set<string>();
+  private readonly noticesShown = new Set<string>();
+  private readonly reloadSoon = debounce(() => void this.reload(false), 200, true);
+
+  override async onload(): Promise<void> {
+    await this.loadSettings();
+
+    const apiProblem = checkVimApi();
+    if (apiProblem) {
+      this.disable(apiProblem);
+      return;
+    }
+
+    this.addCommand({ id: "reload-mappings", name: "Reload mappings", callback: () => void this.reload(true) });
+
+    const plugin = this;
+    this.registerEditorExtension(ViewPlugin.define((view) => new EditorController(view, plugin)));
+
+    this.registerEvent(
+      onRawChange(this.app, (path) => {
+        if (path === this.vimrcPath || this.sourcedPaths.has(path)) this.reloadSoon();
+      }),
+    );
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.hideAll()));
+
+    this.app.workspace.onLayoutReady(() => void this.reload(false));
+  }
+
+  override onunload(): void {
+    for (const c of [...this.controllers]) c.destroy();
+  }
+
+  async loadSettings(): Promise<void> {
+    this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<Settings> | null) };
+  }
+
+  async saveSettings(): Promise<void> {
+    await this.saveData(this.settings);
+  }
+
+  /** Shows a notice once per session for each distinct message. */
+  notifyOnce(message: string): void {
+    if (this.noticesShown.has(message)) return;
+    this.noticesShown.add(message);
+    new Notice(`Vim Which Key: ${message}`);
+  }
+
+  disable(reason: string): void {
+    this.active = false;
+    this.hideAll();
+    this.notifyOnce(`${reason}. The popup is off.`);
+  }
+
+  hideAll(): void {
+    for (const c of this.controllers) c.hide();
+  }
+
+  modeEnabled(mode: Mode): boolean {
+    return ENABLED_MODES.has(mode);
+  }
+
+  async reload(manual: boolean): Promise<void> {
+    const path = getVimrcPath(this.app);
+    if (!path) {
+      this.tree = null;
+      this.vimrcPath = null;
+      this.notifyOnce("Vimrc Support is not enabled, nothing to show");
+      return;
+    }
+    this.vimrcPath = normalizePath(path);
+
+    const adapter = this.app.vault.adapter;
+    if (!(await adapter.exists(this.vimrcPath))) {
+      this.tree = null;
+      this.notifyOnce(`${this.vimrcPath} was not found`);
+      return;
+    }
+
+    const sourced = new Set<string>();
+    const vimrc = await parseVimrc(await adapter.read(this.vimrcPath), {
+      readFile: async (file) => {
+        const p = normalizePath(file);
+        sourced.add(p);
+        return (await adapter.exists(p)) ? adapter.read(p) : undefined;
+      },
+    });
+    this.sourcedPaths = sourced;
+
+    const mappings = applyLabels(vimrc, (id) => getCommandName(this.app, id));
+    this.tree = new KeyTree(mappings, vimrc.overrides);
+    this.hideAll();
+    if (manual) new Notice(`Vim Which Key: loaded ${mappings.length} mappings`);
+  }
+}
+
+/** One per editor: listens to Vim's events and drives that editor's popup. */
+class EditorController implements PluginValue {
+  private cm: VimCm | null = null;
+  private timer: number | null = null;
+  private readonly popup: Popup;
+  /** Keys received since the last vim-command-done, for the header. */
+  private typed: string[] = [];
+
+  constructor(
+    private readonly view: EditorView,
+    private readonly plugin: VimWhichKey,
+  ) {
+    this.popup = new Popup(view.dom);
+    plugin.controllers.add(this);
+    this.tryAttach();
+  }
+
+  update(update: ViewUpdate): void {
+    if (!this.cm) this.tryAttach();
+    if (update.focusChanged && !update.view.hasFocus) this.hide();
+  }
+
+  destroy(): void {
+    this.cancel();
+    this.popup.hide();
+    if (this.cm) {
+      this.cm.off(VIM_KEYPRESS, this.onKeypress);
+      this.cm.off(VIM_COMMAND_DONE, this.onDone);
+      this.cm.off(VIM_MODE_CHANGE, this.onModeChange);
+      this.cm = null;
+    }
+    this.plugin.controllers.delete(this);
+  }
+
+  hide(): void {
+    this.cancel();
+    this.popup.hide();
+  }
+
+  /** `view.cm` may not exist yet when the extension is constructed. */
+  private tryAttach(): void {
+    if (!this.plugin.active) return;
+    const cm = getCm(this.view);
+    if (!cm) return;
+    const problem = checkVimState(cm);
+    if (problem) {
+      this.plugin.disable(problem);
+      return;
+    }
+    this.cm = cm;
+    cm.on(VIM_KEYPRESS, this.onKeypress);
+    cm.on(VIM_COMMAND_DONE, this.onDone);
+    cm.on(VIM_MODE_CHANGE, this.onModeChange);
+  }
+
+  private readonly onKeypress = (key: unknown): void => {
+    if (typeof key === "string") this.typed.push(key);
+    this.schedule();
+  };
+
+  private readonly onDone = (): void => {
+    this.typed = [];
+    this.hide();
+  };
+
+  private readonly onModeChange = (): void => this.schedule();
+
+  /** The event may fire before Vim has updated its state, so read it on the next tick. */
+  private schedule(): void {
+    window.setTimeout(() => this.evaluate(), 0);
+  }
+
+  private pending(): Pending | undefined {
+    const { plugin, cm } = this;
+    if (!cm || !plugin.active || !plugin.tree || !this.view.hasFocus) return undefined;
+    const p = readPending(cm);
+    if (!p || !plugin.modeEnabled(p.mode)) return undefined;
+    // An empty chord is only worth showing right after an operator.
+    if (p.keys.length === 0 && p.mode !== "operatorPending") return undefined;
+    return plugin.tree.isPending(p.mode, p.keys) ? p : undefined;
+  }
+
+  private evaluate(): void {
+    const p = this.pending();
+    if (!p) {
+      this.hide();
+      return;
+    }
+    if (this.popup.visible) {
+      this.render(p);
+      return;
+    }
+    if (this.timer !== null) return;
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      const q = this.pending();
+      if (q) this.render(q);
+    }, this.plugin.settings.delay);
+  }
+
+  private cancel(): void {
+    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private render(p: Pending): void {
+    const tree = this.plugin.tree;
+    if (!tree) return;
+    this.popup.show(this.header(p), tree.next(p.mode, p.keys), this.plugin.settings.showDetail);
+  }
+
+  /** The chord, preceded by the operator key in operator-pending mode (`inputState.operator` holds only its name). */
+  private header(p: Pending): string[] {
+    if (p.mode !== "operatorPending") return p.keys;
+    const before = this.typed.slice(0, Math.max(0, this.typed.length - p.bufferLength));
+    // Drop a register (`"a`) and counts typed before the operator.
+    let i = 0;
+    while (i < before.length) {
+      if (before[i] === '"' && i + 1 < before.length) i += 2;
+      else if (/^[0-9]$/.test(before[i]!)) i++;
+      else break;
+    }
+    const operatorKeys = before.slice(i);
+    return [...(operatorKeys.length ? [operatorKeys.join("")] : [p.operator ?? ""]), ...p.keys];
+  }
+}
