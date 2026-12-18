@@ -107,6 +107,12 @@ export class KeyTree {
     return !!node && !node.mapping && node.children.size > 0;
   }
 
+  /** The command that takes any key right after `keys` (`'` → `'<register>`), unless a mapping ends at `keys`. */
+  anyAfter(mode: Mode, keys: readonly string[]): Mapping | undefined {
+    const node = this.find(mode, keys);
+    return node && !node.mapping ? node.any : undefined;
+  }
+
   /** The keys that can follow `keys`, sorted for display. */
   next(mode: Mode, keys: readonly string[]): Entry[] {
     const node = this.find(mode, keys);

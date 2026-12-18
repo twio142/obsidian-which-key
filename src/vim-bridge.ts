@@ -17,8 +17,14 @@ export interface VimInputState {
   registerName?: string | null;
 }
 
+interface Bookmark {
+  find(): { line: number; ch: number } | undefined | null;
+}
+
 export interface VimState {
   inputState: VimInputState;
+  /** Marks set in this editor, by name (`a`, `A`, `0`, `<`, `>`). */
+  marks?: Record<string, Bookmark | undefined>;
   insertMode: boolean;
   visualMode: boolean;
   expectLiteralNext?: boolean;
@@ -27,6 +33,8 @@ export interface VimState {
 /** The CodeMirror 5 style adapter at `EditorView.cm`. */
 export interface VimCm {
   state: { vim?: VimState };
+  getLine?(line: number): string | undefined;
+  getLastEditEnd?(): { line: number; ch: number } | undefined | null;
   on(event: string, handler: (...args: unknown[]) => void): void;
   off(event: string, handler: (...args: unknown[]) => void): void;
 }
@@ -34,6 +42,7 @@ export interface VimCm {
 interface VimApi {
   findKey: (cm: VimCm, key: string, origin?: string) => unknown;
   handleKey: (cm: VimCm, key: string, origin?: string) => unknown;
+  getVimGlobalState_?: () => { jumpList?: { find?(cm: VimCm, offset: number): { line: number; ch: number } | undefined | null } };
 }
 
 export const VIM_KEYPRESS = "vim-keypress";
@@ -84,6 +93,40 @@ export function readPending(cm: VimCm): Pending | undefined {
   // In insert mode digits are typed text, not a count.
   const keys = mode === "insert" ? [...input.keyBuffer] : stripCount(input.keyBuffer);
   return { mode, keys, operator, bufferLength: input.keyBuffer.length };
+}
+
+export interface MarkInfo {
+  name: string;
+  /** 0-based line number. */
+  line: number;
+  text: string;
+}
+
+/**
+ * The marks `'` and `` ` `` can jump to, as vim.js resolves them: the editor's own marks,
+ * `'`/`` ` `` from the jump list and `.` from the last edit.
+ */
+export function readMarks(cm: VimCm): MarkInfo[] {
+  const found: [string, { line: number } | undefined | null][] = [];
+  for (const [name, mark] of Object.entries(cm.state.vim?.marks ?? {})) found.push([name, safe(() => mark?.find())]);
+  const previous = safe(() => getVimApi()?.getVimGlobalState_?.().jumpList?.find?.(cm, -1));
+  found.push(["'", previous], ["`", previous]);
+  found.push([".", safe(() => cm.getLastEditEnd?.())]);
+
+  const marks: MarkInfo[] = [];
+  for (const [name, pos] of found) {
+    if (!pos || typeof pos.line !== "number") continue;
+    marks.push({ name, line: pos.line, text: safe(() => cm.getLine?.(pos.line)) ?? "" });
+  }
+  return marks;
+}
+
+function safe<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
 }
 
 interface PluginsInternal {

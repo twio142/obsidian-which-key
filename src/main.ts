@@ -1,8 +1,9 @@
 import { Notice, Plugin, debounce, normalizePath } from "obsidian";
 import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { BUILTIN_GROUP_NAMES, builtinMappings } from "./builtins";
-import { KeyTree, type Mode } from "./keytree";
+import { KeyTree, type Entry, type Mode } from "./keytree";
 import { applyLabels } from "./labels";
+import { MARK_JUMP_KEYS, markEntries } from "./marks";
 import { Popup } from "./popup";
 import { DEFAULT_SETTINGS, type Settings } from "./settings";
 import {
@@ -15,6 +16,7 @@ import {
   getCommandName,
   getVimrcPath,
   onRawChange,
+  readMarks,
   readPending,
   type Pending,
   type VimCm,
@@ -207,24 +209,32 @@ class EditorController implements PluginValue {
     window.setTimeout(() => this.evaluate(), 0);
   }
 
-  private pending(): Pending | undefined {
+  /** The pending chord and what can follow it, or undefined if there is nothing to show. */
+  private pending(): { p: Pending; entries: Entry[] } | undefined {
     const { plugin, cm } = this;
-    if (!cm || !plugin.active || !plugin.tree || !this.view.hasFocus) return undefined;
+    const tree = plugin.tree;
+    if (!cm || !plugin.active || !tree || !this.view.hasFocus) return undefined;
     const p = readPending(cm);
     if (!p || !plugin.modeEnabled(p.mode)) return undefined;
     // An empty chord is only worth showing right after an operator.
     if (p.keys.length === 0 && p.mode !== "operatorPending") return undefined;
-    return plugin.tree.isPending(p.mode, p.keys) ? p : undefined;
+    const last = p.keys[p.keys.length - 1];
+    const any = tree.anyAfter(p.mode, p.keys);
+    if (plugin.settings.showMarks && last !== undefined && MARK_JUMP_KEYS.has(last) && any?.keys[any.keys.length - 1] === "<register>") {
+      const entries = markEntries(readMarks(cm), tree.next(p.mode, p.keys));
+      return entries.length ? { p, entries } : undefined;
+    }
+    return tree.isPending(p.mode, p.keys) ? { p, entries: tree.next(p.mode, p.keys) } : undefined;
   }
 
   private evaluate(): void {
-    const p = this.pending();
-    if (!p) {
+    const shown = this.pending();
+    if (!shown) {
       this.hide();
       return;
     }
     if (this.popup.visible) {
-      this.render(p);
+      this.render(shown);
       return;
     }
     if (this.timer !== null) return;
@@ -240,10 +250,8 @@ class EditorController implements PluginValue {
     this.timer = null;
   }
 
-  private render(p: Pending): void {
-    const tree = this.plugin.tree;
-    if (!tree) return;
-    this.popup.show(this.header(p), tree.next(p.mode, p.keys), this.plugin.settings.showDetail);
+  private render({ p, entries }: { p: Pending; entries: Entry[] }): void {
+    this.popup.show(this.header(p), entries, this.plugin.settings.showDetail);
   }
 
   /** The chord, preceded by the operator key in operator-pending mode (`inputState.operator` holds only its name). */

@@ -3,6 +3,8 @@ export interface Settings {
   showVisual: boolean;
   showOperatorPending: boolean;
   showInsert: boolean;
+  /** List the marks that are set after `'` and `` ` ``. */
+  showMarks: boolean;
   showBuiltins: boolean;
   showDetail: boolean;
   /** Comma separated prefixes, e.g. "i, a". */
@@ -14,6 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showVisual: true,
   showOperatorPending: true,
   showInsert: true,
+  showMarks: true,
   showBuiltins: true,
   showDetail: false,
   ignorePrefixes: "",
