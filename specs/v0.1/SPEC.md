@@ -66,7 +66,7 @@ interface Mapping {
 - Skip blank lines. A line whose first non-space character is `"` is a comment:
     - `" WORD` (all caps) sets the current section.
     - `" wk: <lhs> <label>` sets a label override, see below.
-- Handle `let mapleader = "x"` and replace `<leader>` (any case) in mapping lines, like vimrc-support. Default leader `\`.
+- Handle `let mapleader = "x"` and replace `<leader>` (any case) in mapping lines, like vimrc-support. Default leader `\`. Use vimrc-support's pattern: `let mapleader` in any case, single or double quotes, a non-empty value. A leader applies to the lines after it. The arguments are then trimmed and split on whitespace as vim.js does, so `"<Space>"` works as a leader but a literal `" "` disappears (`<leader>f` maps `f`).
 - Mapping lines: `map nmap vmap omap imap noremap nnoremap vnoremap onoremap inoremap`. Contexts as in RESEARCH.md section 3.
     - Arguments are split on whitespace and only the first two are used, like vim.js: `map x :foo bar<cr>` maps `x` to `:foo`.
     - A `lhs` starting with `:` is an ex-to-ex mapping and is skipped.
@@ -140,18 +140,23 @@ A key is a group if at least one mapping in the current mode extends the prefix 
 | Show in visual mode | on |
 | Show in operator-pending mode | on |
 | Show in insert mode (`<C-x>` style prefixes) | on |
+| Show marks after `'` and `` ` `` | on |
 | Show Vim built-ins | on |
 | Show `detail` line | off |
-| Prefixes to ignore (comma separated, e.g. `i, a`) | empty |
+| Prefixes to ignore (comma separated, e.g. `i, a`; `<leader>` allowed): no popup for a chord that starts with one | empty |
 
 ## Commands
 
 - **Reload mappings**: re-parse the vimrc.
-- **Show all mappings**: open a modal listing the whole table, grouped by prefix and filterable.
+- **Show all mappings**: open a modal listing the whole table for one mode, with a section per top-level group (single keys first), filterable by keys, label, detail or target.
 - **Verify mappings** (debug): probe Vim with `findKey` for each known prefix and log keys that exist at runtime but not in the table, and the reverse. Method in RESEARCH.md section 3. Rules:
     - Probe only in normal and visual mode, never in insert mode (a partial match there starts a timer and changes `changeQueue`).
     - Each "no match" fires `vim-command-done`. The plugin's own listener ignores events while a probe runs, or the popup would hide.
-    - Skip prefixes that end in a `<character>` command, such as `i` and `a` after an operator: every key matches, so the probe says nothing.
+    - Skip prefixes that end in a `<character>` command, such as `i` and `a` after an operator: every key matches, so the probe says nothing. Also skip a prefix where Vim accepts 90% or more of the single-character candidates.
+    - Candidates: printable ASCII, `<Space> <CR> <Tab> <BS>`, `<C-a>` to `<C-z>`, and the keys the table lists after the prefix.
+    - A partial match on `<` is ignored: vim.js matches by string prefix, so any `g<…>` command (`g<CR>`, or the left-out `g<Up>`) makes `g<` partial.
+    - Run only from normal mode with nothing pending and no macro recording. Results go to the developer console, with a notice giving the count.
+    - Mappings from an earlier load of the vimrc stay in Vim (vimrc-support does not clear them), so they show up here until Obsidian restarts.
 
 ## Architecture
 
@@ -164,6 +169,9 @@ src/
     keytree.ts       prefix tree per mode, lookup of next keys
     vim-bridge.ts    access to CodeMirrorAdapter.Vim, cm.state.vim, events, probing
     popup.ts         DOM rendering
+    marks.ts         the marks list after ' and `
+    mappings-modal.ts  Show all mappings
+    verify.ts        comparison for Verify mappings
     settings.ts      settings tab
 styles.css
 manifest.json
