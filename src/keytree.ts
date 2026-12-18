@@ -1,6 +1,6 @@
 import { WILDCARD_KEYS } from "./builtins";
 import { groupName } from "./labels";
-import type { Context, Mapping } from "./vimrc";
+import { splitKeys, type Context, type Mapping } from "./vimrc";
 
 export type Mode = Context;
 export const MODES: readonly Mode[] = ["normal", "visual", "operatorPending", "insert"];
@@ -138,6 +138,25 @@ export class KeyTree {
     return entries.sort(compareEntries);
   }
 
+  /** Every mapping that starts with `keys`, sorted by lhs. */
+  under(mode: Mode, keys: readonly string[]): Mapping[] {
+    const below = this.find(mode, keys)?.below ?? [];
+    return [...below].sort((a, b) => (a.lhs < b.lhs ? -1 : a.lhs > b.lhs ? 1 : 0));
+  }
+
+  /** Every non-empty prefix that lists keys: its keys, the keys that can follow it, and whether a command there takes any key. */
+  prefixes(mode: Mode): { keys: string[]; next: string[]; any: boolean }[] {
+    const out: { keys: string[]; next: string[]; any: boolean }[] = [];
+    const walk = (node: Node, keys: string[]): void => {
+      if (keys.length && !node.mapping && node.children.size) out.push({ keys, next: [...node.children.keys()], any: !!node.any });
+      if (node.mapping) return;
+      for (const [key, child] of node.children) walk(child, [...keys, key]);
+    };
+    const root = this.roots.get(mode);
+    if (root) walk(root, []);
+    return out;
+  }
+
   /** Number of mappings that apply in a mode. */
   size(mode: Mode): number {
     return this.roots.get(mode)?.below.length ?? 0;
@@ -167,4 +186,17 @@ export function compareEntries(a: Entry, b: Entry): number {
   const byClass = keyClass(a.key) - keyClass(b.key);
   if (byClass !== 0) return byClass;
   return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+}
+
+/** Parses the "Prefixes to ignore" setting: comma separated chords, `<leader>` allowed. */
+export function parsePrefixes(text: string, leader: string): string[][] {
+  return text
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => splitKeys(p.replace(/<leader>/gi, leader)));
+}
+
+export function startsWithAny(keys: readonly string[], prefixes: readonly (readonly string[])[]): boolean {
+  return prefixes.some((p) => p.length > 0 && p.length <= keys.length && p.every((k, i) => keys[i] === k));
 }

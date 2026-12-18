@@ -42,7 +42,10 @@ export interface VimCm {
 interface VimApi {
   findKey: (cm: VimCm, key: string, origin?: string) => unknown;
   handleKey: (cm: VimCm, key: string, origin?: string) => unknown;
-  getVimGlobalState_?: () => { jumpList?: { find?(cm: VimCm, offset: number): { line: number; ch: number } | undefined | null } };
+  getVimGlobalState_?: () => {
+    jumpList?: { find?(cm: VimCm, offset: number): { line: number; ch: number } | undefined | null };
+    macroModeState?: { isRecording?: boolean };
+  };
 }
 
 export const VIM_KEYPRESS = "vim-keypress";
@@ -93,6 +96,55 @@ export function readPending(cm: VimCm): Pending | undefined {
   // In insert mode digits are typed text, not a count.
   const keys = mode === "insert" ? [...input.keyBuffer] : stripCount(input.keyBuffer);
   return { mode, keys, operator, bufferLength: input.keyBuffer.length };
+}
+
+export type ProbeResult = "none" | "partial" | "full";
+
+/** Returns a reason the editor cannot be probed now, or undefined. */
+export function probeProblem(cm: VimCm): string | undefined {
+  const vim = cm.state.vim;
+  if (!vim) return "Vim has not started in this editor";
+  if (vim.insertMode || vim.visualMode) return "Run it from normal mode";
+  if (vim.inputState.keyBuffer.length || vim.inputState.operator) return "Finish the pending command first";
+  if (safe(() => getVimApi()?.getVimGlobalState_?.().macroModeState?.isRecording)) return "Stop recording the macro first";
+  return undefined;
+}
+
+/**
+ * Asks Vim how it would classify `prefix` followed by each candidate, without running anything:
+ * swaps in a fresh input state, feeds the keys to `findKey` and reads what is left. A replaced
+ * input state means no match, an emptied key buffer a full match. Everything is restored after.
+ * Returns undefined if `prefix` itself is not a partial match. Each no-match fires vim-command-done.
+ */
+export function probeKeys(cm: VimCm, prefix: readonly string[], candidates: Iterable<string>, visual: boolean): Map<string, ProbeResult> | undefined {
+  const api = getVimApi();
+  const vim = cm.state.vim;
+  if (!api || !vim) return undefined;
+  const saved = { inputState: vim.inputState, expectLiteralNext: vim.expectLiteralNext, visualMode: vim.visualMode };
+  const InputState = (saved.inputState as object).constructor as new () => VimInputState;
+
+  const feed = (keys: readonly string[]): ProbeResult => {
+    const fresh = new InputState();
+    vim.inputState = fresh;
+    vim.expectLiteralNext = false;
+    for (const key of keys) {
+      api.findKey(cm, key, "mapping");
+      if (vim.inputState !== fresh) return "none";
+    }
+    return fresh.keyBuffer.length ? "partial" : "full";
+  };
+
+  try {
+    vim.visualMode = visual;
+    if (feed(prefix) !== "partial") return undefined;
+    const results = new Map<string, ProbeResult>();
+    for (const key of candidates) results.set(key, feed([...prefix, key]));
+    return results;
+  } finally {
+    vim.inputState = saved.inputState;
+    vim.expectLiteralNext = saved.expectLiteralNext;
+    vim.visualMode = saved.visualMode;
+  }
 }
 
 export interface MarkInfo {

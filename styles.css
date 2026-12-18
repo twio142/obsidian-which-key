@@ -69,3 +69,67 @@
   text-overflow: ellipsis;
   color: var(--text-faint);
 }
+
+/* Show all mappings */
+
+.vwk-all .modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+}
+
+.vwk-all-controls {
+  display: flex;
+  gap: var(--size-4-2);
+}
+
+.vwk-all-controls input {
+  flex: 1;
+}
+
+.vwk-all-list {
+  max-height: 60vh;
+  overflow-y: auto;
+  font-size: var(--font-ui-small);
+}
+
+.vwk-all-section {
+  position: sticky;
+  top: 0;
+  padding: var(--size-4-2) 0 var(--size-4-1);
+  background-color: var(--background-primary);
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  font-weight: var(--font-semibold);
+}
+
+.vwk-all-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-3);
+  padding: 2px 0;
+}
+
+.vwk-all-row .vwk-key {
+  flex: 0 0 9em;
+  overflow-wrap: anywhere;
+}
+
+.vwk-all-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0 var(--size-4-2);
+  min-width: 0;
+}
+
+.vwk-all-tag {
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+
+.vwk-all-empty {
+  padding: var(--size-4-4) 0;
+  color: var(--text-muted);
+  text-align: center;
+}

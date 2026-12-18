@@ -1,11 +1,13 @@
-import { Notice, Plugin, debounce, normalizePath } from "obsidian";
+import { Notice, Plugin, debounce, normalizePath, type Editor } from "obsidian";
 import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { BUILTIN_GROUP_NAMES, builtinMappings } from "./builtins";
-import { KeyTree, type Entry, type Mode } from "./keytree";
+import { KeyTree, parsePrefixes, startsWithAny, type Entry, type Mode } from "./keytree";
 import { applyLabels } from "./labels";
+import { MappingsModal } from "./mappings-modal";
 import { MARK_JUMP_KEYS, markEntries } from "./marks";
 import { Popup } from "./popup";
-import { DEFAULT_SETTINGS, type Settings } from "./settings";
+import { DEFAULT_SETTINGS, VimWhichKeySettingTab, type Settings, type SettingsHost } from "./settings";
+import { PROBE_KEYS, compareProbe } from "./verify";
 import {
   VIM_COMMAND_DONE,
   VIM_KEYPRESS,
@@ -15,20 +17,27 @@ import {
   getCm,
   getCommandName,
   getVimrcPath,
+  probeKeys,
+  probeProblem,
   onRawChange,
   readMarks,
   readPending,
   type Pending,
   type VimCm,
 } from "./vim-bridge";
-import { parseVimrc } from "./vimrc";
+import { DEFAULT_LEADER, parseVimrc } from "./vimrc";
 
-export default class VimWhichKey extends Plugin {
+export default class VimWhichKey extends Plugin implements SettingsHost {
   override settings: Settings = { ...DEFAULT_SETTINGS };
   tree: KeyTree | null = null;
   /** False once an internal we rely on turned out missing; the popup then stays off. */
   active = true;
   readonly controllers = new Set<EditorController>();
+  /** Chords from the "Prefixes to ignore" setting, split into keys. */
+  ignored: string[][] = [];
+  /** True while Verify mappings probes Vim; its no-matches fire vim-command-done. */
+  probing = false;
+  private leader = DEFAULT_LEADER;
 
   private vimrcPath: string | null = null;
   private sourcedPaths = new Set<string>();
@@ -45,6 +54,16 @@ export default class VimWhichKey extends Plugin {
     }
 
     this.addCommand({ id: "reload-mappings", name: "Reload mappings", callback: () => void this.reload(true) });
+    this.addCommand({
+      id: "show-all-mappings",
+      name: "Show all mappings",
+      callback: () => {
+        if (this.tree) new MappingsModal(this.app, this.tree).open();
+        else new Notice("Vim Which Key: no mappings loaded");
+      },
+    });
+    this.addCommand({ id: "verify-mappings", name: "Verify mappings", editorCallback: (editor) => this.verify(editor) });
+    this.addSettingTab(new VimWhichKeySettingTab(this.app, this));
 
     const plugin = this;
     this.registerEditorExtension(ViewPlugin.define((view) => new EditorController(view, plugin)));
@@ -82,6 +101,12 @@ export default class VimWhichKey extends Plugin {
     this.active = false;
     this.hideAll();
     this.notifyOnce(`${reason}. The popup is off.`);
+  }
+
+  settingsChanged(rebuild: boolean): void {
+    this.ignored = parsePrefixes(this.settings.ignorePrefixes, this.leader);
+    if (rebuild) void this.reload(false);
+    else this.hideAll();
   }
 
   hideAll(): void {
@@ -128,12 +153,58 @@ export default class VimWhichKey extends Plugin {
     });
     this.sourcedPaths = sourced;
 
+    this.leader = vimrc.leader;
+    this.ignored = parsePrefixes(this.settings.ignorePrefixes, this.leader);
     const mappings = applyLabels(vimrc, (id) => getCommandName(this.app, id));
     this.tree = this.settings.showBuiltins
       ? new KeyTree([...builtinMappings(vimrc.unmappedBuiltins), ...mappings], vimrc.overrides, BUILTIN_GROUP_NAMES)
       : new KeyTree(mappings, vimrc.overrides);
     this.hideAll();
     if (manual) new Notice(`Vim Which Key: loaded ${mappings.length} mappings`);
+  }
+
+  /** Compares the table with what Vim accepts after each prefix, in normal and visual mode, and logs the differences. */
+  verify(editor: Editor): void {
+    const view = (editor as unknown as { cm?: EditorView }).cm;
+    const cm = view && getCm(view);
+    const tree = this.tree;
+    if (!cm || !tree) {
+      new Notice("Vim Which Key: nothing to verify");
+      return;
+    }
+    const problem = probeProblem(cm);
+    if (problem) {
+      new Notice(`Vim Which Key: ${problem}`);
+      return;
+    }
+
+    const lines: string[] = [];
+    let differences = 0;
+    this.probing = true;
+    try {
+      for (const mode of ["normal", "visual"] as const) {
+        for (const prefix of tree.prefixes(mode)) {
+          const name = `${mode} ${prefix.keys.join("")}`;
+          // A command here takes any key, so every candidate matches and the probe says nothing.
+          if (prefix.any) continue;
+          const results = probeKeys(cm, prefix.keys, new Set([...PROBE_KEYS, ...prefix.next]), mode === "visual");
+          if (!results) {
+            differences++;
+            lines.push(`${name}: not a prefix in Vim`);
+            continue;
+          }
+          const c = compareProbe(prefix.next, results);
+          if (c.anyKey) continue;
+          if (c.missing.length) lines.push(`${name}: Vim also accepts ${c.missing.join(" ")}`);
+          if (c.extra.length) lines.push(`${name}: Vim does not accept ${c.extra.join(" ")}`);
+          differences += c.missing.length + c.extra.length;
+        }
+      }
+    } finally {
+      this.probing = false;
+    }
+    console.log(`Vim Which Key: verify mappings, ${differences} differences${lines.length ? "\n" + lines.join("\n") : ""}`);
+    new Notice(differences ? `Vim Which Key: ${differences} differences, see the developer console` : "Vim Which Key: the table matches Vim");
   }
 }
 
@@ -193,11 +264,13 @@ class EditorController implements PluginValue {
   }
 
   private readonly onKeypress = (key: unknown): void => {
+    if (this.plugin.probing) return;
     if (typeof key === "string") this.typed.push(key);
     this.schedule();
   };
 
   private readonly onDone = (): void => {
+    if (this.plugin.probing) return;
     this.typed = [];
     this.hide();
   };
@@ -218,6 +291,7 @@ class EditorController implements PluginValue {
     if (!p || !plugin.modeEnabled(p.mode)) return undefined;
     // An empty chord is only worth showing right after an operator.
     if (p.keys.length === 0 && p.mode !== "operatorPending") return undefined;
+    if (startsWithAny(p.keys, plugin.ignored)) return undefined;
     const last = p.keys[p.keys.length - 1];
     const any = tree.anyAfter(p.mode, p.keys);
     if (plugin.settings.showMarks && last !== undefined && MARK_JUMP_KEYS.has(last) && any?.keys[any.keys.length - 1] === "<register>") {

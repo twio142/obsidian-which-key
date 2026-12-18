@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_GROUP_NAMES, builtinMappings } from "../src/builtins";
-import { ANY_KEY, KeyTree, appliesIn, compareEntries, stripCount, type Entry } from "../src/keytree";
+import { ANY_KEY, KeyTree, appliesIn, compareEntries, parsePrefixes, startsWithAny, stripCount, type Entry } from "../src/keytree";
 import { applyLabels } from "../src/labels";
 import { parseVimrc } from "../src/vimrc";
 import { COMMAND_NAMES, parseFixture } from "./helpers";
@@ -177,5 +177,20 @@ describe("compareEntries", () => {
       compareEntries,
     );
     expect(keysOf(sorted)).toEqual(["c", "z", "a", "b", "A", "1", "$", "<C-a>"]);
+  });
+});
+
+describe("ignored prefixes", () => {
+  it("splits comma separated chords and replaces <leader>", () => {
+    expect(parsePrefixes(" i, a ,<Leader>x,, <Space>f ", ",")).toEqual([["i"], ["a"], [",", "x"], ["<Space>", "f"]]);
+  });
+
+  it("matches chords that start with a prefix", () => {
+    const prefixes = [["<Space>", "f"], ["z"]];
+    expect(startsWithAny(["<Space>", "f"], prefixes)).toBe(true);
+    expect(startsWithAny(["<Space>", "f", "n"], prefixes)).toBe(true);
+    expect(startsWithAny(["<Space>"], prefixes)).toBe(false);
+    expect(startsWithAny(["g"], prefixes)).toBe(false);
+    expect(startsWithAny([], prefixes)).toBe(false);
   });
 });
