@@ -66,6 +66,9 @@ const UNMAP_COMMANDS = new Map<string, Context | undefined>([
   ["iunmap", "insert"],
 ]);
 
+/** vimrc-support's own pattern: case-insensitive, any quotes, a non-empty value. The line is not passed to Vim. */
+const LEADER_DIRECTIVE = /^\s*let\s+mapleader\s*=\s*["'](.+?)["']\s*$/i;
+
 const SPECIAL_KEY = /^<(?:(?:[ACDMSacdms]-)+[^>\s]|(?:[ACDMSacdms]-)*[A-Za-z][A-Za-z0-9]+)>/;
 
 /** Splits key notation into keys: "<Space>fn" → ["<Space>", "f", "n"]. A `<` that does not start a key name is a key itself. */
@@ -110,14 +113,13 @@ async function parseText(text: string, state: ParseState, options: ParseOptions,
       parseComment(line, state);
       continue;
     }
-    const command = line.split(/\s+/, 1)[0]!;
-    const rest = line.slice(command.length).trim();
-
-    if (command === "let") {
-      const m = /^mapleader\s*=\s*(["'])(.*)\1$/.exec(rest);
-      if (m) state.leader = m[2]!;
+    const leader = LEADER_DIRECTIVE.exec(line);
+    if (leader) {
+      state.leader = leader[1]!;
       continue;
     }
+    const command = line.split(/\s+/, 1)[0]!;
+    const rest = line.slice(command.length).trim();
 
     if (command === "source") {
       if (depth === 0 && rest && options.readFile) {
@@ -139,8 +141,8 @@ async function parseText(text: string, state: ParseState, options: ParseOptions,
 
     const map = MAP_COMMANDS.get(command);
     if (map) {
-      // vim.js splits the arguments on whitespace and uses only the first two.
-      const [lhs, rhs] = replaceLeader(rest, state.leader).split(/\s+/);
+      // vim.js trims the arguments, splits them on whitespace and uses only the first two.
+      const [lhs, rhs] = args(replaceLeader(rest, state.leader));
       // A lhs starting with ":" is an ex-to-ex mapping, not a key mapping.
       if (lhs && rhs && !(lhs !== ":" && lhs.startsWith(":"))) {
         const mapping: Mapping = { lhs, keys: splitKeys(lhs), rhs, noremap: map.noremap, label: rhs, source: "vimrc" };
@@ -154,7 +156,7 @@ async function parseText(text: string, state: ParseState, options: ParseOptions,
 
     if (UNMAP_COMMANDS.has(command)) {
       const context = UNMAP_COMMANDS.get(command);
-      const [lhs] = replaceLeader(rest, state.leader).split(/\s+/);
+      const [lhs] = args(replaceLeader(rest, state.leader));
       if (lhs && !removeLast(state.mappings, lhs, context)) {
         state.unmappedBuiltins.push(context ? { lhs, context } : { lhs });
       }
@@ -172,6 +174,11 @@ function parseComment(line: string, state: ParseState): void {
     return;
   }
   if (/^[A-Z][A-Z0-9 &/_-]*$/.test(body)) state.section = body;
+}
+
+/** Splits ex command arguments as vim.js does. A space leader therefore disappears: `<leader>f` maps `f`. */
+function args(text: string): string[] {
+  return text.trim().split(/\s+/);
 }
 
 function replaceLeader(text: string, leader: string): string {

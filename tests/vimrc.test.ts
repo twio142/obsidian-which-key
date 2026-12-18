@@ -58,6 +58,31 @@ describe("parseVimrc", () => {
     expect(vimrc.mappings[0]?.lhs).toBe("\\p");
   });
 
+  it("reads mapleader the way vimrc-support does", async () => {
+    const leader = async (line: string) => (await parseVimrc(line)).leader;
+    expect(await leader(`LET MapLeader = ","`)).toBe(",");
+    expect(await leader(`let mapleader='<Space>'`)).toBe("<Space>");
+    expect(await leader(`let mapleader = ",'`)).toBe(",");
+    expect(await leader(`let mapleader = ""`)).toBe(DEFAULT_LEADER);
+    expect(await leader(`let maplocalleader = ","`)).toBe(DEFAULT_LEADER);
+  });
+
+  it("applies a leader only to the lines after it", async () => {
+    const vimrc = await parseVimrc(`nmap <leader>a x\nlet mapleader = ","\nnmap <leader>b y`);
+    expect(vimrc.mappings.map((m) => m.lhs)).toEqual(["\\a", ",b"]);
+  });
+
+  it("splits a <Space> leader into one key", async () => {
+    const vimrc = await parseVimrc(`let mapleader = "<Space>"\nnmap <leader>fs :save<cr>`);
+    expect(vimrc.mappings[0]?.keys).toEqual(["<Space>", "f", "s"]);
+  });
+
+  it("drops a literal space leader as vim.js does", async () => {
+    const vimrc = await parseVimrc(`let mapleader = " "\nnmap <leader>f x\nnunmap <leader>g`);
+    expect(vimrc.mappings.map((m) => [m.lhs, m.rhs])).toEqual([["f", "x"]]);
+    expect(vimrc.unmappedBuiltins).toEqual([{ lhs: "g", context: "normal" }]);
+  });
+
   it("assigns the nearest preceding all-caps section", async () => {
     expect((await find("<Space>fs"))[0]?.section).toBe("FILE");
     expect((await find("<Space>hk"))[0]?.section).toBe("LIST");
