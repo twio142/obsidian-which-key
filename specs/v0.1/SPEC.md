@@ -179,6 +179,7 @@ manifest.json
 - Keys replayed by a mapping go through `Vim.handleKey` and fire no `vim-keypress`. If a mapping's target ends partway through another chord, no popup shows for it. Accepted for v1.
 - Register before a chord (`"a`): no popup until the register is chosen.
 - Commands that take any key (`<character>` and `<register>` in vim.js, e.g. `f`, `t`, `r`, `m`): no popup after them, since there is nothing to list. They still appear as entries in other lists (after `d`). Where a prefix also has listed keys (`[`), a "…" entry with the command's label comes last. Exception: `i` and `a` after an operator take any key in Vim too, but the popup lists only the known text objects.
+- Marks: after `'` and `` ` `` the popup lists the marks set in the editor, each with its line number and line text: the editor's own marks (`vim.marks`, including `<` and `>`), `'` and `` ` `` from the jump list, and `.` for the last edit. A mapping that starts with the same keys wins over a mark of the same name. No popup when no mark is set. Off with the "Show marks" setting.
 - Macro recording: no probing of `q`.
 - Vim mode turned off in Obsidian settings: stay idle.
 - Mobile: not a target; set `isDesktopOnly: true` for v1.
