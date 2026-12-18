@@ -35,8 +35,8 @@ An Obsidian plugin that shows a popup of possible next keys while a vim key chor
 | Mode | Shows |
 | --- | --- |
 | Normal | mappings with context none or `normal` |
-| Visual (all kinds) | mappings with context none or `visual` |
-| Operator-pending (after `d`, `c`, `y`, ...) | mappings with context none or `operatorPending`, plus built-in text objects and motions |
+| Visual (all kinds) | mappings with context none or `visual`, plus built-ins (text objects included) |
+| Operator-pending (after `d`, `c`, `y`, ...) | mappings with context none or `operatorPending`, plus built-in motions and text objects |
 | Insert | only prefixes starting with a special key (`<C-x>`); plain-character chords like `jh` are skipped |
 
 ## Data
@@ -79,7 +79,27 @@ interface Mapping {
 
 ### Built-in table
 
-A static table of Vim's default commands for the prefixes `g`, `z`, `[`, `]`, and the text objects shown in operator-pending mode. It is taken from `defaultKeymap` in Obsidian's `vim.js`, with hand-written labels. Entries removed by `unmap` in the vimrc are dropped. User mappings win over built-ins with the same keys.
+A static table with hand-written labels. Contents:
+
+- Vim's commands under `g`, `z`, `[`, `]`, from `defaultKeymap` in Obsidian's `vim.js` (arrow-key entries left out).
+- Commands mapped at runtime: Obsidian's image commands `g+ g- g= g<CR>` (normal mode), and vimrc-support's `]] [[ gl gL gf zj zk`.
+- Text objects `i` and `a` followed by `w W s p t ( ) b { } B [ ] < > ' " ``.
+- Commands that take any key: `f F t T ' `` r m @ q`, and `[`/`]` followed by any key (jump to unmatched symbol). `"` is left out, see Edge cases.
+
+Where an entry applies, as vim.js matches it:
+
+| Kind | Modes |
+| --- | --- |
+| Motion | normal, visual, operator-pending |
+| Action, operator | normal, visual (an action or a different operator after an operator does nothing) |
+| Text object | visual, operator-pending (in normal mode `i`/`a` enter insert mode first) |
+| Registered with a context | that context only |
+
+- An `unmap` that matches no vimrc mapping removes the built-in with the same keys and exactly the same context.
+- User mappings win over built-ins with the same keys.
+- "Show Vim built-ins" off removes the whole table.
+- Built-in groups with no override or section get a fixed name: `g` "+g commands", `z` "+scroll", `[` "+previous", `]` "+next", `i` "+inner", `a` "+around".
+- Not included: repeating the operator for the whole line (`dd`, `gugu`).
 
 ## Labels
 
@@ -87,8 +107,9 @@ For each mapping, in order:
 
 1. A `" wk:` override for that `lhs`.
 2. `rhs` is `:name<cr>` and `name` is an exmap: the exmap name split from camelCase and lowercased (`prevListItem` → "prev list item"). `detail` is the Obsidian command name for `obcommand` targets (`app.commands.commands[id].name`), otherwise the exmap body.
-3. `rhs` is `:cmd<cr>` with no exmap: the ex command (`:nohl`).
-4. Otherwise: the raw `rhs` (`"+p`).
+3. `rhs` is a key sequence that contains exactly one `:name<cr>` naming an exmap (`<Esc>:insertFootnote<cr>a`): as in 2, from that exmap.
+4. `rhs` is `:cmd<cr>` with no exmap: the ex command (`:nohl`).
+5. Otherwise: the raw `rhs` (`"+p`).
 
 Labels are cut at 32 characters in the popup. The full text and `detail` are set as the element's `title`, but the popup has `pointer-events: none`, so the tooltip only appears if a snippet turns pointer events back on; the "Show all mappings" modal is where full labels are read.
 
@@ -97,8 +118,9 @@ Labels are cut at 32 characters in the popup. The full text and `detail` are set
 A key is a group if at least one mapping in the current mode extends the prefix past it. Its name, in order:
 
 1. A `" wk: <prefix> +name` override.
-2. The section that holds the majority of the group's mappings, if at least 60% share it (`<Space>f` → "+file").
-3. Otherwise "+N keys".
+2. The section that holds the majority of the group's mappings, if at least 60% share it (`<Space>f` → "+file"). Built-ins have no section and count against the majority.
+3. A built-in group's fixed name (see Built-in table).
+4. Otherwise "+N keys".
 
 ## Popup
 
@@ -156,7 +178,7 @@ manifest.json
 - Count before a chord (`3<Space>f`, `10<Space>f`): strip the leading count, a run of digits whose first digit is `1`-`9`. A leading `0` is the `0` motion, not a count, so it is never stripped.
 - Keys replayed by a mapping go through `Vim.handleKey` and fire no `vim-keypress`. If a mapping's target ends partway through another chord, no popup shows for it. Accepted for v1.
 - Register before a chord (`"a`): no popup until the register is chosen.
-- `<character>` commands (`f`, `t`, `r`, `m`): show "any character" instead of a list. Exception: `i` and `a` after an operator are `<character>` commands in Vim too, but the popup lists the known text objects from the tables.
+- Commands that take any key (`<character>` and `<register>` in vim.js, e.g. `f`, `t`, `r`, `m`): no popup after them, since there is nothing to list. They still appear as entries in other lists (after `d`). Where a prefix also has listed keys (`[`), a "…" entry with the command's label comes last. Exception: `i` and `a` after an operator take any key in Vim too, but the popup lists only the known text objects.
 - Macro recording: no probing of `q`.
 - Vim mode turned off in Obsidian settings: stay idle.
 - Mobile: not a target; set `isDesktopOnly: true` for v1.
