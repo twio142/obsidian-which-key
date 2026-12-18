@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLabels, groupName, splitCamel, truncateLabel } from "../src/labels";
+import { applyLabels, groupName, resolveLabel, splitCamel, truncateLabel } from "../src/labels";
 import type { Mapping } from "../src/vimrc";
 import { COMMAND_NAMES, parseFixture } from "./helpers";
 
@@ -53,6 +53,21 @@ describe("applyLabels", () => {
     const get = await labelled();
     expect(get("H")?.label).toBe("^");
     expect(get(",p", "normal")?.label).toBe('"+p');
+  });
+
+  it("labels a key sequence that calls exactly one exmap from that exmap", () => {
+    const exmaps = new Map([
+      ["insertFootnote", { name: "insertFootnote", body: "jsfile h.js { fn() }", kind: "jsfile", arg: "h.js { fn() }" }],
+      ["save", { name: "save", body: "obcommand editor:save-file", kind: "obcommand", arg: "editor:save-file" }],
+    ]);
+    const mapping = (rhs: string): Mapping => ({ lhs: "x", keys: ["x"], rhs, noremap: false, label: rhs, source: "vimrc" });
+    const vimrc = { exmaps, overrides: new Map<string, string>() };
+    expect(resolveLabel(mapping("<Esc>:insertFootnote<cr>a"), vimrc)).toEqual({
+      label: "insert footnote",
+      detail: "jsfile h.js { fn() }",
+    });
+    expect(resolveLabel(mapping(":save<CR>:insertFootnote<cr>"), vimrc).label).toBe(":save<CR>:insertFootnote<cr>");
+    expect(resolveLabel(mapping("<Esc>:unknown<cr>"), vimrc).label).toBe("<Esc>:unknown<cr>");
   });
 
   it("prefers a wk override and keeps the detail", async () => {

@@ -58,6 +58,12 @@
   font-weight: var(--font-semibold);
 }
 
+.vwk-any .vwk-key,
+.vwk-any .vwk-label {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .vwk-detail {
   overflow: hidden;
   text-overflow: ellipsis;

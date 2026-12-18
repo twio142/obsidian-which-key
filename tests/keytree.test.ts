@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { KeyTree, appliesIn, compareEntries, stripCount, type Entry } from "../src/keytree";
+import { BUILTIN_GROUP_NAMES, builtinMappings } from "../src/builtins";
+import { ANY_KEY, KeyTree, appliesIn, compareEntries, stripCount, type Entry } from "../src/keytree";
 import { applyLabels } from "../src/labels";
 import { parseVimrc } from "../src/vimrc";
 import { COMMAND_NAMES, parseFixture } from "./helpers";
@@ -107,6 +108,65 @@ describe("KeyTree", () => {
     const tree = new KeyTree(applyLabels(vimrc));
     expect(tree.next("normal", ["g"])).toMatchObject([{ key: "a", kind: "command", label: ":a" }]);
     expect(tree.isPending("normal", ["g", "a"])).toBe(false);
+  });
+});
+
+describe("KeyTree with built-ins", () => {
+  async function tree(): Promise<KeyTree> {
+    const vimrc = await parseFixture();
+    return new KeyTree(
+      [...builtinMappings(vimrc.unmappedBuiltins), ...applyLabels(vimrc, (id) => COMMAND_NAMES[id])],
+      vimrc.overrides,
+      BUILTIN_GROUP_NAMES,
+    );
+  }
+
+  it("lets the vimrc win over a built-in with the same keys", async () => {
+    const g = (await tree()).next("normal", ["g"]);
+    expect(g.find((e) => e.key === "u")?.label).toBe("save");
+    expect(g.find((e) => e.key === "j")?.label).toBe("down a display line");
+  });
+
+  it("drops a built-in the vimrc unmapped", async () => {
+    expect((await tree()).next("normal", ["g"]).some((e) => e.key === "J")).toBe(false);
+  });
+
+  it("names built-in prefixes when no section does", async () => {
+    const t = await tree();
+    const root = t.next("operatorPending", []);
+    expect(root.find((e) => e.key === "g")?.label).toBe("+g commands");
+    expect(root.find((e) => e.key === "i")?.label).toBe("+inner");
+    expect(root.find((e) => e.key === "s")?.label).toBe("+surround");
+  });
+
+  it("does not wait on a command that only takes any key", async () => {
+    const t = await tree();
+    expect(t.isPending("normal", ["f"])).toBe(false);
+    expect(t.isPending("normal", ["m"])).toBe(false);
+    expect(t.isPending("operatorPending", ["t"])).toBe(false);
+    expect(t.isPending("normal", ["["])).toBe(true);
+  });
+
+  it("lists known keys before the any-key entry", async () => {
+    const entries = (await tree()).next("normal", ["["]);
+    expect(entries[entries.length - 1]).toMatchObject({ key: ANY_KEY, kind: "any" });
+    expect(keysOf(entries)).toEqual(expect.arrayContaining(["p", "[", "`", "'"]));
+  });
+
+  it("shows any-key commands after an operator as plain entries", async () => {
+    const root = (await tree()).next("operatorPending", []);
+    expect(root.find((e) => e.key === "f")).toMatchObject({ kind: "command", label: "to char forward" });
+    // Actions cannot follow an operator.
+    expect(root.some((e) => e.key === "r" || e.key === "z")).toBe(false);
+  });
+
+  it("offers text objects after an operator and in visual mode, merged with omaps", async () => {
+    const t = await tree();
+    const inner = t.next("operatorPending", ["i"]);
+    expect(inner.find((e) => e.key === "w")?.label).toBe("inner word");
+    expect(inner.find((e) => e.key === "(")?.label).toBe("inner ( ) block");
+    expect(t.isPending("visual", ["i"])).toBe(true);
+    expect(t.isPending("normal", ["i"])).toBe(false);
   });
 });
 

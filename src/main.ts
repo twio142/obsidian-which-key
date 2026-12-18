@@ -1,5 +1,6 @@
 import { Notice, Plugin, debounce, normalizePath } from "obsidian";
 import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
+import { BUILTIN_GROUP_NAMES, builtinMappings } from "./builtins";
 import { KeyTree, type Mode } from "./keytree";
 import { applyLabels } from "./labels";
 import { Popup } from "./popup";
@@ -19,9 +20,6 @@ import {
   type VimCm,
 } from "./vim-bridge";
 import { parseVimrc } from "./vimrc";
-
-/** Modes the popup shows in. */
-const ENABLED_MODES: ReadonlySet<Mode> = new Set<Mode>(["normal"]);
 
 export default class VimWhichKey extends Plugin {
   override settings: Settings = { ...DEFAULT_SETTINGS };
@@ -89,7 +87,16 @@ export default class VimWhichKey extends Plugin {
   }
 
   modeEnabled(mode: Mode): boolean {
-    return ENABLED_MODES.has(mode);
+    switch (mode) {
+      case "normal":
+        return true;
+      case "visual":
+        return this.settings.showVisual;
+      case "operatorPending":
+        return this.settings.showOperatorPending;
+      case "insert":
+        return this.settings.showInsert;
+    }
   }
 
   async reload(manual: boolean): Promise<void> {
@@ -120,7 +127,9 @@ export default class VimWhichKey extends Plugin {
     this.sourcedPaths = sourced;
 
     const mappings = applyLabels(vimrc, (id) => getCommandName(this.app, id));
-    this.tree = new KeyTree(mappings, vimrc.overrides);
+    this.tree = this.settings.showBuiltins
+      ? new KeyTree([...builtinMappings(vimrc.unmappedBuiltins), ...mappings], vimrc.overrides, BUILTIN_GROUP_NAMES)
+      : new KeyTree(mappings, vimrc.overrides);
     this.hideAll();
     if (manual) new Notice(`Vim Which Key: loaded ${mappings.length} mappings`);
   }

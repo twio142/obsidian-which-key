@@ -34,7 +34,7 @@ export class Popup {
 
     for (const entry of entries) {
       const row = doc.createElement("div");
-      row.className = entry.kind === "group" ? "vwk-entry vwk-group" : "vwk-entry";
+      row.className = entry.kind === "command" ? "vwk-entry" : `vwk-entry vwk-${entry.kind}`;
 
       const key = doc.createElement("span");
       key.className = "vwk-key";

@@ -1,3 +1,4 @@
+import { WILDCARD_KEYS } from "./builtins";
 import { groupName } from "./labels";
 import type { Context, Mapping } from "./vimrc";
 
@@ -6,7 +7,8 @@ export const MODES: readonly Mode[] = ["normal", "visual", "operatorPending", "i
 
 export interface Entry {
   key: string;
-  kind: "command" | "group";
+  /** "any" stands for every key: the command takes any key here. */
+  kind: "command" | "group" | "any";
   label: string;
   detail?: string;
   /** The mapping a command entry runs. */
@@ -19,9 +21,14 @@ interface Node {
   children: Map<string, Node>;
   /** The mapping that ends at this node, if any. A full match wins over longer mappings in vim.js. */
   mapping?: Mapping;
+  /** A command that takes any key after this node (`f<character>`). */
+  any?: Mapping;
   /** Every mapping at or below this node. */
   below: Mapping[];
 }
+
+/** Key shown for an "any" entry. */
+export const ANY_KEY = "…";
 
 /** `map`/`noremap` (no context) apply in normal, visual and operator-pending mode, never insert. */
 export function appliesIn(context: Context | undefined, mode: Mode): boolean {
@@ -52,6 +59,8 @@ export class KeyTree {
   constructor(
     mappings: readonly Mapping[],
     private readonly overrides: Map<string, string> = new Map(),
+    /** Names for groups that no override or section names, keyed by prefix. */
+    private readonly fallbackNames: ReadonlyMap<string, string> = new Map(),
   ) {
     for (const mode of MODES) {
       // Later mappings win, whatever their context (vim.js puts new mappings first).
@@ -67,13 +76,16 @@ export class KeyTree {
       for (const m of effective.values()) {
         let node = root;
         node.below.push(m);
-        for (const key of m.keys) {
+        const last = m.keys[m.keys.length - 1]!;
+        const wildcard = WILDCARD_KEYS.has(last);
+        for (const key of wildcard ? m.keys.slice(0, -1) : m.keys) {
           let child = node.children.get(key);
           if (!child) node.children.set(key, (child = newNode()));
           node = child;
           node.below.push(m);
         }
-        node.mapping = m;
+        if (wildcard) node.any = m;
+        else node.mapping = m;
       }
       this.roots.set(mode, root);
     }
@@ -91,6 +103,7 @@ export class KeyTree {
   /** True if `keys` is a strict prefix that Vim would wait on. The empty chord is a prefix if anything is mapped. */
   isPending(mode: Mode, keys: readonly string[]): boolean {
     const node = this.find(mode, keys);
+    // A prefix that only takes any key (`f`, `m`) has nothing to list, so it does not count.
     return !!node && !node.mapping && node.children.size > 0;
   }
 
@@ -102,18 +115,20 @@ export class KeyTree {
     const entries: Entry[] = [];
     for (const [key, child] of node.children) {
       if (child.mapping) {
-        const entry: Entry = { key, kind: "command", label: child.mapping.label, mapping: child.mapping, count: 1 };
-        if (child.mapping.detail !== undefined) entry.detail = child.mapping.detail;
-        entries.push(entry);
+        entries.push(commandEntry(key, child.mapping));
+      } else if (child.children.size === 0 && child.any) {
+        // Only takes any key, like `f`: show it as the command it starts.
+        entries.push(commandEntry(key, child.any));
       } else {
         entries.push({
           key,
           kind: "group",
-          label: groupName(prefix + key, child.below, this.overrides),
+          label: groupName(prefix + key, child.below, this.overrides, this.fallbackNames.get(prefix + key)),
           count: child.below.length,
         });
       }
     }
+    if (node.any) entries.push({ key: ANY_KEY, kind: "any", label: node.any.label, mapping: node.any, count: 1 });
     return entries.sort(compareEntries);
   }
 
@@ -123,7 +138,13 @@ export class KeyTree {
   }
 }
 
-/** Display order: groups, then lowercase, uppercase, digits, symbols, special keys. */
+function commandEntry(key: string, mapping: Mapping): Entry {
+  const entry: Entry = { key, kind: "command", label: mapping.label, mapping, count: 1 };
+  if (mapping.detail !== undefined) entry.detail = mapping.detail;
+  return entry;
+}
+
+/** Display order: groups, then lowercase, uppercase, digits, symbols, special keys, then "any". */
 export function keyClass(key: string): number {
   if (isSpecialKey(key)) return 4;
   if (/^[a-z]$/.test(key)) return 0;
@@ -133,7 +154,10 @@ export function keyClass(key: string): number {
 }
 
 export function compareEntries(a: Entry, b: Entry): number {
-  if (a.kind !== b.kind) return a.kind === "group" ? -1 : 1;
+  if (a.kind !== b.kind) {
+    const rank = { group: 0, command: 1, any: 2 } as const;
+    return rank[a.kind] - rank[b.kind];
+  }
   const byClass = keyClass(a.key) - keyClass(b.key);
   if (byClass !== 0) return byClass;
   return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
