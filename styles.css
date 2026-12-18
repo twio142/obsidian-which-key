@@ -1,15 +1,38 @@
+/*
+ * The popup has the sidebars' background, the theme's menu radius and a subtle border (the theme's
+ * border color, faded). With a translucent window the sidebars show the blurred desktop through
+ * --workspace-background-translucent; the popup sits over the editor instead, so it blurs that.
+ * Override --vwk-background or --vwk-border in a snippet to change them.
+ */
+body {
+  /* Columns are as wide as their longest entry, up to this. */
+  --vwk-column-max-width: 24em;
+  --vwk-column-gap: var(--size-4-8);
+  --vwk-background: var(--background-secondary);
+  --vwk-border: color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+}
+
+body.is-translucent:not(.is-fullscreen) {
+  --vwk-background: var(--workspace-background-translucent);
+}
+
+body.is-translucent:not(.is-fullscreen) .vwk-popup {
+  backdrop-filter: blur(24px) saturate(1.2);
+}
+
 .vwk-popup {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  /* left, width, bottom and max-height are set by the plugin to match the editor. */
+  position: fixed;
+  box-sizing: border-box;
   z-index: var(--layer-popover);
-  max-height: 50%;
   overflow: hidden;
   padding: var(--size-4-2) var(--size-4-3);
-  background-color: var(--background-secondary);
-  border-top: var(--border-width) solid var(--background-modifier-border);
-  box-shadow: var(--shadow-s);
+  background-color: var(--vwk-background, var(--background-secondary));
+  border-top: var(--border-width) solid var(--vwk-border);
+  border-left: var(--border-width) solid var(--vwk-border);
+  border-radius: var(--menu-radius, var(--radius-m)) 0 0 0;
+  color: var(--text-normal);
+  font-family: var(--font-interface);
   font-size: var(--font-ui-small);
   pointer-events: none;
   user-select: none;
@@ -25,15 +48,18 @@
   display: grid;
   grid-auto-flow: column;
   grid-template-rows: repeat(var(--vwk-rows, 1), auto);
-  grid-auto-columns: minmax(0, 1fr);
-  column-gap: var(--size-4-4);
+  grid-auto-columns: max-content;
+  justify-content: start;
+  column-gap: var(--vwk-column-gap);
   row-gap: 2px;
+  line-height: var(--line-height-normal);
 }
 
 .vwk-entry {
   display: flex;
   gap: var(--size-4-1);
   min-width: 0;
+  max-width: var(--vwk-column-max-width);
   white-space: nowrap;
 }
 
@@ -54,8 +80,7 @@
 }
 
 .vwk-group .vwk-label {
-  color: var(--color-accent);
-  font-weight: var(--font-semibold);
+  color: var(--text-accent);
 }
 
 .vwk-any .vwk-key,

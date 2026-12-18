@@ -1,9 +1,11 @@
 import type { Entry } from "./keytree";
 import { truncateLabel } from "./labels";
 
-const COLUMN_WIDTH = 220;
-
-/** The hint panel, drawn inside one editor's own DOM so it works in popout windows. */
+/**
+ * The hint panel for one editor. It lives in the body of the editor's own document (so it works in
+ * popout windows) with `position: fixed` over the bottom of the editor: inside the editor it would
+ * sit under the status bar, which floats over the workspace.
+ */
 export class Popup {
   private el: HTMLElement | null = null;
 
@@ -19,7 +21,7 @@ export class Popup {
       this.el = doc.createElement("div");
       this.el.className = "vwk-popup";
       this.el.setAttribute("aria-hidden", "true");
-      this.host.appendChild(this.el);
+      doc.body.appendChild(this.el);
     }
     const el = this.el;
 
@@ -29,8 +31,6 @@ export class Popup {
 
     const body = doc.createElement("div");
     body.className = "vwk-body";
-    const columns = Math.max(1, Math.floor(this.host.clientWidth / COLUMN_WIDTH));
-    body.style.setProperty("--vwk-rows", String(Math.max(1, Math.ceil(entries.length / columns))));
 
     for (const entry of entries) {
       const row = doc.createElement("div");
@@ -60,10 +60,33 @@ export class Popup {
     }
 
     el.replaceChildren(head, body);
+    this.place(el);
+    fitRows(body, entries.length);
+  }
+
+  /** Lines the popup up with the bottom of the editor. */
+  private place(el: HTMLElement): void {
+    const h = this.host.getBoundingClientRect();
+    const viewportHeight = this.host.ownerDocument.documentElement.clientHeight;
+    el.style.left = `${h.left}px`;
+    el.style.width = `${h.width}px`;
+    el.style.bottom = `${Math.max(0, viewportHeight - h.bottom)}px`;
+    el.style.maxHeight = `${Math.round(h.height / 2)}px`;
   }
 
   hide(): void {
     this.el?.remove();
     this.el = null;
+  }
+}
+
+/**
+ * Columns are as wide as their longest entry (up to a CSS max-width), so how many fit depends on
+ * the entries. Uses the fewest rows whose columns fit the popup's width.
+ */
+function fitRows(body: HTMLElement, count: number): void {
+  for (let rows = Math.max(1, Math.ceil(count / 12)); rows <= count; rows++) {
+    body.style.setProperty("--vwk-rows", String(rows));
+    if (body.scrollWidth <= body.clientWidth) return;
   }
 }
